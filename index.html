@@ -247,6 +247,14 @@
   .b-자재판매 { background: #e5484d; } .d-자재판매 { background: #e5484d; } /* 달력 점: 빨간색 */
   .item.sale { grid-template-columns: 1fr 70px 70px 100px 38px; }
   @media (max-width: 520px) { .item.sale { grid-template-columns: 1fr 1fr 1.3fr 38px; } }
+  /* 매입: 거래처 · 내역 · 단위 · 수량 · 단가 */
+  .item.buy { grid-template-columns: 110px 1fr 64px 64px 96px 38px; }
+  @media (max-width: 520px) {
+    .item.buy { grid-template-columns: 1fr 1fr 1.3fr 38px; }
+    .item.buy input:first-child { grid-column: auto; }
+    .item.buy .b-name { grid-column: 2 / -1; }
+  }
+  #btnAddBuy { margin-bottom: 4px; }
   .sum { display: block; margin-top: 2px; font-weight: 600; }
   @media (max-width: 420px) { header.top { gap: 8px; padding: 12px; } .icon-btn { width: 40px; height: 40px; border-radius: 14px; } }
   /* 화면 모드 고르기 */
@@ -653,6 +661,12 @@
     <div id="items"></div>
     <button class="mini" id="btnAddItem">＋ 내역 추가</button>
 
+    <div class="only-total" id="buyBox">
+      <label class="f">매입 (거래처 · 내역 · 단위 · 수량 · 단가)</label>
+      <div id="buys"></div>
+      <button class="mini" type="button" id="btnAddBuy">＋ 내역 추가</button>
+    </div>
+
     <div class="only-total">
       <label class="f">소장 (이름 · 연락처)</label><input id="fChief">
       <div class="wk-head"><label class="f">인원</label><button class="mini hide" type="button" id="btnPerDay">날짜별로 다르게</button></div>
@@ -822,7 +836,11 @@ function render() {
       if (e.address || e.address2) add('주소', 1, (e.address ? '<a href="https://map.naver.com/p/search/' + encodeURIComponent(e.address) + '">' + esc(e.address) + '</a>' : '') +
         (e.address2 ? (e.address ? '<br>' : '') + '<span class="addr2">' + rich(e.address2) + '</span>' : ''));
       add('시공', e.work);
-      add('내용', e.items.map(itemText).join('\n'));
+      if (S.user && S.user.role === 'editor') { // 매출 · 매입은 관리자 · 임원만 봅니다
+        var ms = saleSum(e), bs = (e.buys || []).reduce(function (a, b) { return a + pnum(b.qty) * pnum(b.price); }, 0);
+        if (e.items.length) add('매출', 1, rich(e.items.map(saleLine).join('\n')) + (ms ? '<span class="sum">합계 ' + won(ms) + '</span>' : ''));
+        if ((e.buys || []).length) add('매입', 1, rich(e.buys.map(buyLine).join('\n')) + (bs ? '<span class="sum">합계 ' + won(bs) + '</span>' : ''));
+      }
       add('소장', e.chief); add('인원', e.workers, rich(e.workers).replace(/ \/ /g, '<br>')); add('기타', e.note);
     } else if (e.kind === 'sale') {
       add('업체명', e.company);
@@ -1399,6 +1417,7 @@ function shareText(e) {
   if (e.kind === 'total') {
     L.push('담당자 : ' + [e.client, e.manager].filter(String).join(' '), '업체명 : ' + e.company, '현장명 : ' + e.site, '주소 : ' + [e.address, e.address2].filter(String).join(' / '),
       '내용 : ' + e.items.map(itemText).join(', '), '소장 : ' + e.chief, '인원 : ' + e.workers);
+    if (!e.items.length) L.splice(L.length - 3, 1);
     if (e.work) L.splice(L.length - 3, 0, '시공 :\n' + e.work);
     if (e.note) L.push('기타 :\n' + e.note);
   } else if (e.kind === 'sale') {
@@ -1584,7 +1603,7 @@ function setType(t) {
   document.querySelectorAll('#seg .chip').forEach(function (c) { c.classList.toggle('on', c.dataset.t === t); });
   var bond = t === '화성본드', sale = t === '자재판매';
   document.querySelectorAll('.only-total').forEach(function (el) { el.classList.toggle('hide', bond || (sale && !el.classList.contains('also-sale'))); });
-  $('lblItems').textContent = sale ? '품목 (품목 · 단위 · 수량 · 단가)' : bond ? '품목 (품목/규격 · 단위 · 수량)' : '내용 (내역 · 단위 · 수량)';
+  $('lblItems').textContent = sale ? '품목 (품목 · 단위 · 수량 · 단가)' : bond ? '품목 (품목/규격 · 단위 · 수량)' : '매출 (내역 · 단위 · 수량 · 단가)';
   $('lblNote').textContent = bond || sale ? '비고' : '기타';
   $('lblCompany').textContent = sale ? '업체명 *' : '업체명';
   $('lblAddr').innerHTML = sale ? '배송주소' : '주소 <span class="hint">· 네이버지도에서 검색되는 주소</span>';
@@ -1599,7 +1618,8 @@ function setType(t) {
 function addItem(it) {
   it = it || {};
   var bond = F.type === '화성본드', sale = F.type === '자재판매';
-  var div = document.createElement('div'); div.className = 'item' + (sale ? ' sale' : ''); // 단가는 웹앱에서 받지 않고 시트에서만 입력합니다
+  var priced = !bond; // 단가: 자재판매 · 시공일정 · 보수일정(매출 단가). 화성본드는 시트에서만 입력합니다
+  var div = document.createElement('div'); div.className = 'item' + (priced ? ' sale' : '');
   // 화성본드는 설정 탭 D열의 품목/규격 중에서 고릅니다.
   var bondList = bond && S.cfg.bondItems && S.cfg.bondItems.length ? S.cfg.bondItems : null;
   div.innerHTML = (bondList
@@ -1607,16 +1627,44 @@ function addItem(it) {
     : '<input class="i-name" placeholder="' + (sale ? '품목' : bond ? '예: 250본드' : '예: LVT 시공') + '">') +
     '<input class="i-unit" data-sug="units" autocomplete="off" placeholder="단위">' +
     '<input class="i-qty" inputmode="decimal" placeholder="수량">' +
-    (sale ? '<input class="i-price" inputmode="decimal" placeholder="단가">' : '') + // 단가는 자재판매에서만 받습니다
+    (priced ? '<input class="i-price" inputmode="decimal" placeholder="단가">' : '') +
     '<button title="내역 삭제">×</button>';
   var nm = div.querySelector('.i-name');
   if (nm.tagName === 'SELECT' && it.name && !Array.prototype.some.call(nm.options, function (o) { return o.value === it.name; })) {
     var op = document.createElement('option'); op.value = op.textContent = it.name; nm.appendChild(op); // 목록에 없는 예전 값도 그대로 보여 줍니다
   }
   nm.value = it.name || ''; div.querySelector('.i-unit').value = it.unit || ''; div.querySelector('.i-qty').value = it.qty || '';
-  if (sale) div.querySelector('.i-price').value = it.price || '';
+  if (priced) div.querySelector('.i-price').value = it.price || '';
   div.querySelector('button').onclick = function () { if (document.querySelectorAll('#items .item').length > 1) div.remove(); };
   $('items').appendChild(div);
+}
+// 매입 내역 (시공일정 · 보수일정): 거래처 · 내역 · 단위 · 수량 · 단가
+function addBuy(b) {
+  b = b || {};
+  var div = document.createElement('div'); div.className = 'item buy';
+  div.innerHTML = '<input class="b-client" placeholder="거래처">' +
+    '<input class="b-name" placeholder="매입 내역">' +
+    '<input class="b-unit" data-sug="units" autocomplete="off" placeholder="단위">' +
+    '<input class="b-qty" inputmode="decimal" placeholder="수량">' +
+    '<input class="b-price" inputmode="decimal" placeholder="단가">' +
+    '<button type="button" title="내역 삭제">×</button>';
+  ['client', 'name', 'unit', 'qty', 'price'].forEach(function (k) { div.querySelector('.b-' + k).value = b[k] || ''; });
+  div.querySelector('button').onclick = function () {
+    if (document.querySelectorAll('#buys .item').length > 1) div.remove();
+    else div.querySelectorAll('input').forEach(function (x) { x.value = ''; });
+  };
+  $('buys').appendChild(div);
+}
+function readBuys() {
+  return Array.prototype.map.call(document.querySelectorAll('#buys .item'), function (d) {
+    var o = {};
+    ['client', 'name', 'unit', 'qty', 'price'].forEach(function (k) { o[k] = d.querySelector('.b-' + k).value.trim(); });
+    return o;
+  }).filter(function (b) { return b.client || b.name || b.qty || b.price; });
+}
+function buyLine(b) {
+  var q = pnum(b.qty), p = pnum(b.price);
+  return (b.client ? '[' + b.client + '] ' : '') + b.name + (b.qty ? ' ' + b.qty + (b.unit || '') : '') + (p ? ' × ' + won(p) + (q ? ' = ' + won(q * p) : '') : '');
 }
 function readItems() {
   return Array.prototype.map.call(document.querySelectorAll('#items .item'), function (d) {
@@ -1865,6 +1913,7 @@ function openForm(e) {
   $('fNote').value = e ? (e.note || '') : '';
   $('fAuthor').value = e ? (e.author || '') : (S.user ? S.user.name : store('hia_author'));
   $('items').innerHTML = ''; (e && e.items.length ? e.items : [{}]).forEach(function (i) { F.type = e ? e.type : F.type; addItem(i); });
+  $('buys').innerHTML = ''; (e && (e.buys || []).length ? e.buys : [{}]).forEach(addBuy);
   setType(e ? e.type : (S.user && S.user.role === 'contributor') ? '화성본드' : (S.tab !== '전체' ? S.tab : '시공일정'));
   loadWorkers(e ? e.workers : '', e ? e.date : '');
   drawPicks(); $('bg').classList.add('on');
@@ -1873,6 +1922,7 @@ $('fab').onclick = function () { openForm(null); };
 $('btnClose').onclick = function () { $('bg').classList.remove('on'); };
 $('seg').onclick = function (ev) { var b = ev.target.closest('.chip'); if (b) setType(b.dataset.t); };
 $('btnAddItem').onclick = function () { addItem({}); };
+$('btnAddBuy').onclick = function () { addBuy({}); };
 
 $('btnSave').onclick = function () {
   var sale = F.type === '자재판매', bond = F.type === '화성본드' || sale; // bond: 시공 · 보수일정이 아닌 글
@@ -1884,7 +1934,7 @@ $('btnSave').onclick = function () {
   var d = {
     id: F.id, type: F.type, date: $('fDate').value, endDate: bond ? '' : end,
     client: $('fClient').value, manager: $('fManager').value, company: $('fCompany').value,
-    site: $('fSite').value, address: $('fAddr').value, address2: bond ? '' : $('fAddr2').value, work: bond ? '' : $('fWork').value, items: readItems(),
+    site: $('fSite').value, address: $('fAddr').value, address2: bond ? '' : $('fAddr2').value, work: bond ? '' : $('fWork').value, items: readItems(), buys: bond ? [] : readBuys(),
     chief: $('fChief').value, workers: bond ? '' : workersText(), note: $('fNote').value,
     author: $('fAuthor').value.trim(), keep: F.keep.map(function (p) { return p.f; }), photos: sale ? [] : F.news
   };

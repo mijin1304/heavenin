@@ -256,6 +256,14 @@
   }
   #btnAddBuy { margin-bottom: 4px; }
   .sum { display: block; margin-top: 2px; font-weight: 600; }
+  /* 자재판매 매입 · 금액 계산 */
+  .sbuy { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .scalc { margin-top: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14);
+    display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 13px; }
+  .scalc span:nth-child(odd) { opacity: .75; } .scalc span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
+  .scalc .pf { font-weight: 700; } .scalc .neg { color: #ff8a8a; }
+  .money-tbl { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; }
+  .money-tbl span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
   @media (max-width: 420px) { header.top { gap: 8px; padding: 12px; } .icon-btn { width: 40px; height: 40px; border-radius: 14px; } }
   /* 화면 모드 고르기 */
   .theme-menu { position: fixed; z-index: 40; display: none; min-width: 168px; padding: 6px; border-radius: 18px; background: rgba(var(--w),.92); border: 1px solid var(--line);
@@ -661,6 +669,12 @@
     <div id="items"></div>
     <button class="mini" id="btnAddItem">＋ 내역 추가</button>
 
+    <div class="only-sale hide" id="saleBuyBox">
+      <label class="f">매입 (거래처 · 매입가액)</label>
+      <div class="sbuy"><input id="fBuyClient" placeholder="거래처"><input id="fBuyAmt" class="money" inputmode="numeric" placeholder="매입가액"></div>
+      <div class="scalc" id="saleCalc"></div>
+    </div>
+
     <div class="only-total" id="buyBox">
       <label class="f">매입 (거래처 · 내역 · 단위 · 수량 · 단가)</label>
       <div id="buys"></div>
@@ -833,7 +847,7 @@ function render() {
     if (e.kind === 'total') {
       add('담당자', [e.client, e.manager].filter(String).join(' '));
       add('업체명', e.company);
-      if (e.address || e.address2) add('주소', 1, (e.address ? '<a href="https://map.naver.com/p/search/' + encodeURIComponent(e.address) + '">' + esc(e.address) + '</a>' : '') +
+      if (e.address || e.address2) add('주소', 1, (e.address ? '<a href="https://map.naver.com/p/search/' + encodeURIComponent(e.address) + '" target="_blank" rel="noopener">' + esc(e.address) + '</a>' : '') +
         (e.address2 ? (e.address ? '<br>' : '') + '<span class="addr2">' + rich(e.address2) + '</span>' : ''));
       add('시공', e.work);
       if (S.user && S.user.role === 'editor') { // 매출 · 매입은 관리자 · 임원만 봅니다
@@ -844,9 +858,13 @@ function render() {
       add('소장', e.chief); add('인원', e.workers, rich(e.workers).replace(/ \/ /g, '<br>')); add('기타', e.note);
     } else if (e.kind === 'sale') {
       add('업체명', e.company);
-      var sum = saleSum(e);
-      add('품목', 1, rich(e.items.map(saleLine).join('\n')) + (sum ? '<span class="sum">합계 ' + won(sum) + '</span>' : ''));
-      if (e.address) add('배송주소', 1, '<a href="https://map.naver.com/p/search/' + encodeURIComponent(e.address) + '">' + esc(e.address) + '</a>');
+      var sm = saleMoney(e.items, e.buyAmt);
+      add('품목', 1, rich(e.items.map(saleLine).join('\n')));
+      add('금액', 1, '<span class="money-tbl">' + moneyRows(sm, false).map(function (x) { return '<span>' + x[0] + '</span><span>' + won(x[1]) + '</span>'; }).join('') + '</span>');
+      if (e.buyClient || sm.buy) add('매입', 1, (e.buyClient ? esc(e.buyClient) : '') + '<span class="money-tbl">' +
+        [['매입가액', sm.buy], ['매입세액', sm.btax], ['매입총액', sm.btotal]].map(function (x) { return '<span>' + x[0] + '</span><span>' + won(x[1]) + '</span>'; }).join('') + '</span>');
+      add('이익금', 1, '<b' + (sm.profit < 0 ? ' style="color:#ff8a8a"' : '') + '>' + won(sm.profit) + '</b>');
+      if (e.address) add('배송주소', 1, '<a href="https://map.naver.com/p/search/' + encodeURIComponent(e.address) + '" target="_blank" rel="noopener">' + esc(e.address) + '</a>');
       add('비고', e.note);
     } else {
       add('내용', e.items.map(itemText).join('\n')); add('비고', e.note);
@@ -1585,10 +1603,12 @@ function setType(t) {
   $('fAddr').placeholder = sale ? '예: 경기 화성시 ○○로 12' : '예: 서울 중구 장충단로 275';
   $('btnAddItem').textContent = bond || sale ? '＋ 품목 추가' : '＋ 내역 추가';
   $('photoBox').classList.toggle('hide', sale); // 자재판매는 사진 없이 파일 첨부만
+  document.querySelectorAll('.only-sale').forEach(function (el) { el.classList.toggle('hide', !sale); });
   // 자재판매는 배송주소를 품목 아래 · 비고 위에 둡니다
   if (sale) $('lblNote').parentNode.insertBefore($('addrBox'), $('lblNote')); else $('addr2Box').parentNode.insertBefore($('addrBox'), $('addr2Box'));
   if (F.days) syncPerDay();
   var cur = readItems(); $('items').innerHTML = ''; (cur.length ? cur : [{}]).forEach(addItem);
+  saleCalc();
 }
 function addItem(it) {
   it = it || {};
@@ -1613,6 +1633,26 @@ function addItem(it) {
   div.querySelector('button').onclick = function () { if (document.querySelectorAll('#items .item').length > 1) div.remove(); };
   $('items').appendChild(div);
 }
+// 자재판매 금액: 공급가액(품목 합계의 합) · 부가세 10% · 청구금액 / 매입세액 10% · 매입총액 / 이익금 = 청구금액 - 매입총액
+function saleMoney(items, buyAmt) {
+  var supply = items.reduce(function (a, i) { return a + pnum(i.qty) * pnum(i.price); }, 0), buy = pnum(buyAmt);
+  var vat = supply * 0.1, claim = supply + vat, btax = buy * 0.1, btotal = buy + btax;
+  return { supply: supply, vat: vat, claim: claim, buy: buy, btax: btax, btotal: btotal, profit: claim - btotal };
+}
+function moneyRows(m, withBuy) {
+  var r = [['공급가액', m.supply], ['부가세', m.vat], ['청구금액', m.claim]];
+  if (withBuy) r.push(['매입가액', m.buy], ['매입세액', m.btax], ['매입총액', m.btotal]);
+  return r;
+}
+function saleCalc() {
+  if (F.type !== '자재판매') return;
+  var m = saleMoney(readItems(), $('fBuyAmt').value);
+  $('saleCalc').innerHTML = moneyRows(m, true).map(function (x) { return '<span>' + x[0] + '</span><span>' + won(x[1]) + '</span>'; }).join('') +
+    '<span class="pf">이익금</span><span class="pf' + (m.profit < 0 ? ' neg' : '') + '">' + won(m.profit) + '</span>';
+}
+document.addEventListener('input', function (ev) {
+  if (ev.target.closest && (ev.target.closest('#items') || ev.target.id === 'fBuyAmt')) setTimeout(saleCalc, 0);
+});
 // 단가 칸: 숫자를 입력하면 3자리마다 쉼표를 넣습니다 (저장할 때는 쉼표를 뺍니다)
 function comma(v) {
   var s = String(v == null ? '' : v).replace(/[^0-9.]/g, '');
@@ -1622,7 +1662,7 @@ function comma(v) {
 }
 document.addEventListener('input', function (ev) {
   var t = ev.target;
-  if (!t.classList || !(t.classList.contains('i-price') || t.classList.contains('b-price'))) return;
+  if (!t.classList || !(t.classList.contains('i-price') || t.classList.contains('b-price') || t.classList.contains('money'))) return;
   var pos = t.selectionStart, digitsBefore = t.value.slice(0, pos).replace(/[^0-9.]/g, '').length;
   var v = comma(t.value);
   if (v === t.value) return;
@@ -1908,9 +1948,10 @@ function openForm(e) {
   $('fAuthor').value = e ? (e.author || '') : (S.user ? S.user.name : store('hia_author'));
   $('items').innerHTML = ''; (e && e.items.length ? e.items : [{}]).forEach(function (i) { F.type = e ? e.type : F.type; addItem(i); });
   $('buys').innerHTML = ''; (e && (e.buys || []).length ? e.buys : [{}]).forEach(addBuy);
+  $('fBuyClient').value = e && e.kind === 'sale' ? (e.buyClient || '') : ''; $('fBuyAmt').value = e && e.kind === 'sale' ? comma(e.buyAmt) : '';
   setType(e ? e.type : (S.user && S.user.role === 'contributor') ? '화성본드' : (S.tab !== '전체' ? S.tab : '시공일정'));
   loadWorkers(e ? e.workers : '', e ? e.date : '');
-  drawPicks(); $('bg').classList.add('on');
+  drawPicks(); saleCalc(); $('bg').classList.add('on');
 }
 $('fab').onclick = function () { openForm(null); };
 $('btnClose').onclick = function () { $('bg').classList.remove('on'); };
@@ -1929,6 +1970,7 @@ $('btnSave').onclick = function () {
     id: F.id, type: F.type, date: $('fDate').value, endDate: bond ? '' : end,
     client: $('fClient').value, manager: $('fManager').value, company: $('fCompany').value,
     site: $('fSite').value, address: $('fAddr').value, address2: bond ? '' : $('fAddr2').value, work: bond ? '' : $('fWork').value, items: readItems(), buys: bond ? [] : readBuys(),
+    buyClient: $('fBuyClient').value.trim(), buyAmt: $('fBuyAmt').value.replace(/,/g, '').trim(),
     chief: $('fChief').value, workers: bond ? '' : workersText(), note: $('fNote').value,
     author: $('fAuthor').value.trim(), keep: F.keep.map(function (p) { return p.f; }), photos: sale ? [] : F.news
   };

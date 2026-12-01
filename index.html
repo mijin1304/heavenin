@@ -257,7 +257,6 @@
   #btnAddBuy { margin-bottom: 4px; }
   .sum { display: block; margin-top: 2px; font-weight: 600; }
   /* 자재판매 매입 · 금액 계산 */
-  .sbuy { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .scalc { margin-top: 8px; padding: 10px 12px; border-radius: 14px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14);
     display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 13px; }
   .scalc span:nth-child(odd) { opacity: .75; } .scalc span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
@@ -1680,7 +1679,7 @@ function comma(v) {
 }
 document.addEventListener('input', function (ev) {
   var t = ev.target;
-  if (!t.classList || !(t.classList.contains('i-price') || t.classList.contains('b-price') || t.classList.contains('money'))) return;
+  if (!t.classList || !(t.classList.contains('i-price') || t.classList.contains('b-price'))) return;
   var pos = t.selectionStart, digitsBefore = t.value.slice(0, pos).replace(/[^0-9.]/g, '').length;
   var v = comma(t.value);
   if (v === t.value) return;

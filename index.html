@@ -871,7 +871,8 @@ function render() {
       '<h2>' + esc(e.site || e.company || e.type) + '</h2><dl>' + d.join('') + '</dl>' +
       (th ? '<div class="thumbs">' + th + '</div>' : '') + fileHtml(e) +
       '<div class="acts"><span class="by">' + esc(e.author || '') + (e.created ? ' · ' + esc(e.created) : '') + (e.archived ? ' · <span class="arch" title="지난해 글은 시트의 ' + esc(e.archived) + ' 탭에 보관되어 있습니다. 수정은 시트에서 해 주세요.">' + esc(e.archived.replace(/^Total_/, '')) + '년 보관</span>' : '') + '</span>' +
-      '<button class="mini" data-a="cmt">댓글' + ((e.comments || []).length ? ' ' + e.comments.length : '') + '</button>' + (e.archived ? '' : '<button class="mini" data-a="edit">수정</button><button class="mini danger" data-a="del">삭제</button>') + '</div>' + cmtHtml(e) + '</article>';
+      '<button class="mini" data-a="cmt">댓글' + ((e.comments || []).length ? ' ' + e.comments.length : '') + '</button>' + (e.kind === 'total' && S.user && S.user.role === 'editor' ? '<button class="mini" data-a="copy">복사</button>' : '') + // 복사: 시공 · 보수일정, 관리자 · 임원만
+      (e.archived ? '' : '<button class="mini" data-a="edit">수정</button><button class="mini danger" data-a="del">삭제</button>') + '</div>' + cmtHtml(e) + '</article>';
   }).join('') + (total > rows.length ? '<button type="button" class="more-btn glass" id="moreBtn">더 보기 (남은 ' + (total - rows.length) + '개)</button>' : '');
   if ($('moreBtn')) $('moreBtn').onclick = function () { S.lim = (S.lim || PAGE) + PAGE; render(); };
   loadThumbs();
@@ -1426,6 +1427,17 @@ sideOn();
 setInterval(function () { if (S.code) { loadBible(); drawCal(); } }, 10 * 60 * 1000); // 날짜가 바뀌면 새 말씀과 오늘 표시
 
 /* ---------- 목록 동작 ---------- */
+// [복사] 시공 · 보수일정 글을 카카오톡 등에 붙여넣기 좋은 글로 만듭니다 (단가 · 금액 · 매입은 넣지 않음)
+function shareText(e) {
+  var L = ['#' + e.type + ' ' + nice(e.date) + (e.endDate && e.endDate !== e.date ? ' ~ ' + nice(e.endDate) : '')];
+  L.push('담당자 : ' + [e.client, e.manager].filter(String).join(' '), '업체명 : ' + e.company, '현장명 : ' + e.site,
+    '주소 : ' + [e.address, e.address2].filter(String).join(' / '));
+  if (e.work) L.push('시공 :\n' + e.work);
+  if (e.items.length) L.push('내용 : ' + e.items.map(itemText).join(', '));
+  L.push('소장 : ' + e.chief, '인원 : ' + e.workers);
+  if (e.note) L.push('기타 :\n' + e.note);
+  return L.join('\n');
+}
 $('list').addEventListener('click', function (ev) {
   var card = ev.target.closest('article'); if (!card) return;
   var e = S.entries.filter(function (x) { return x.id === card.dataset.id; })[0]; if (!e) return;
@@ -1433,6 +1445,11 @@ $('list').addEventListener('click', function (ev) {
   var fb = ev.target.closest('.fdl'); if (fb) { getAttach(fb); return; }
   var a = ev.target.dataset.a;
   if (cmtAction(a, ev.target, card, e)) return;
+  if (a === 'copy') {
+    var txt = shareText(e);
+    (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { toast('글 내용을 복사했습니다'); })
+      .catch(function () { var ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('글 내용을 복사했습니다'); });
+  }
   if (a === 'edit') openForm(e);
   if (a === 'del') {
     if (ev.target.dataset.sure !== '1') { ev.target.dataset.sure = '1'; ev.target.textContent = '정말 삭제?'; setTimeout(function () { ev.target.dataset.sure = ''; ev.target.textContent = '삭제'; }, 3500); return; }

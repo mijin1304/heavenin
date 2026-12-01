@@ -669,17 +669,13 @@
     <div id="items"></div>
     <button class="mini" id="btnAddItem">＋ 내역 추가</button>
 
-    <div class="only-sale hide" id="saleBuyBox">
-      <label class="f">매입 (거래처 · 매입가액)</label>
-      <div class="sbuy"><input id="fBuyClient" placeholder="거래처"><input id="fBuyAmt" class="money" inputmode="numeric" placeholder="매입가액"></div>
-      <div class="scalc" id="saleCalc"></div>
-    </div>
 
-    <div class="only-total" id="buyBox">
-      <label class="f">매입 (거래처 · 내역 · 단위 · 수량 · 단가)</label>
+    <div class="only-total also-sale" id="buyBox">
+      <label class="f" id="lblBuys">매입 (거래처 · 내역 · 단위 · 수량 · 단가)</label>
       <div id="buys"></div>
       <button class="mini" type="button" id="btnAddBuy">＋ 내역 추가</button>
     </div>
+    <div class="only-sale hide" id="saleBuyBox"><div class="scalc" id="saleCalc"></div></div>
 
     <div class="only-total">
       <label class="f">소장 (이름 · 연락처)</label><input id="fChief">
@@ -858,10 +854,10 @@ function render() {
       add('소장', e.chief); add('인원', e.workers, rich(e.workers).replace(/ \/ /g, '<br>')); add('기타', e.note);
     } else if (e.kind === 'sale') {
       add('업체명', e.company);
-      var sm = saleMoney(e.items, e.buyAmt);
+      var sm = saleMoney(e.items, e.buys, e.buyAmt);
       add('품목', 1, rich(e.items.map(saleLine).join('\n')));
       add('금액', 1, '<span class="money-tbl">' + moneyRows(sm, false).map(function (x) { return '<span>' + x[0] + '</span><span>' + won(x[1]) + '</span>'; }).join('') + '</span>');
-      if (e.buyClient || sm.buy) add('매입', 1, (e.buyClient ? esc(e.buyClient) : '') + '<span class="money-tbl">' +
+      if ((e.buys || []).length || e.buyClient || sm.buy) add('매입', 1, ((e.buys || []).length ? rich(e.buys.map(buyLine).join('\n')) : e.buyClient ? esc(e.buyClient) : '') + '<span class="money-tbl">' +
         [['매입가액', sm.buy], ['매입세액', sm.btax], ['매입총액', sm.btotal]].map(function (x) { return '<span>' + x[0] + '</span><span>' + won(x[1]) + '</span>'; }).join('') + '</span>');
       add('이익금', 1, '<b' + (sm.profit < 0 ? ' style="color:#ff8a8a"' : '') + '>' + won(sm.profit) + '</b>');
       if (e.address) add('배송주소', 1, '<a href="https://map.naver.com/p/search/' + encodeURIComponent(e.address) + '" target="_blank" rel="noopener">' + esc(e.address) + '</a>');
@@ -1604,6 +1600,10 @@ function setType(t) {
   $('btnAddItem').textContent = bond || sale ? '＋ 품목 추가' : '＋ 내역 추가';
   $('photoBox').classList.toggle('hide', sale); // 자재판매는 사진 없이 파일 첨부만
   document.querySelectorAll('.only-sale').forEach(function (el) { el.classList.toggle('hide', !sale); });
+  // 매입 줄: 자재판매는 '품목', 시공 · 보수일정은 '내역'
+  $('lblBuys').textContent = sale ? '매입 (거래처 · 품목 · 단위 · 수량 · 단가)' : '매입 (거래처 · 내역 · 단위 · 수량 · 단가)';
+  $('btnAddBuy').textContent = sale ? '＋ 품목 추가' : '＋ 내역 추가';
+  document.querySelectorAll('#buys .b-name').forEach(function (x) { x.placeholder = sale ? '매입 품목' : '매입 내역'; });
   // 자재판매는 배송주소를 품목 아래 · 비고 위에 둡니다
   if (sale) $('lblNote').parentNode.insertBefore($('addrBox'), $('lblNote')); else $('addr2Box').parentNode.insertBefore($('addrBox'), $('addr2Box'));
   if (F.days) syncPerDay();
@@ -1630,12 +1630,13 @@ function addItem(it) {
   }
   nm.value = it.name || ''; div.querySelector('.i-unit').value = it.unit || ''; div.querySelector('.i-qty').value = it.qty || '';
   if (priced) div.querySelector('.i-price').value = comma(it.price);
-  div.querySelector('button').onclick = function () { if (document.querySelectorAll('#items .item').length > 1) div.remove(); };
+  div.querySelector('button').onclick = function () { if (document.querySelectorAll('#items .item').length > 1) div.remove(); saleCalc(); };
   $('items').appendChild(div);
 }
 // 자재판매 금액: 공급가액(품목 합계의 합) · 부가세 10% · 청구금액 / 매입세액 10% · 매입총액 / 이익금 = 청구금액 - 매입총액
-function saleMoney(items, buyAmt) {
-  var supply = items.reduce(function (a, i) { return a + pnum(i.qty) * pnum(i.price); }, 0), buy = pnum(buyAmt);
+function saleMoney(items, buys, buyAmt) {
+  var supply = items.reduce(function (a, i) { return a + pnum(i.qty) * pnum(i.price); }, 0);
+  var buy = (buys || []).length ? buys.reduce(function (a, b) { return a + pnum(b.qty) * pnum(b.price); }, 0) : pnum(buyAmt); // 매입가액 = 매입 품목 수량×단가의 합
   var vat = supply * 0.1, claim = supply + vat, btax = buy * 0.1, btotal = buy + btax;
   return { supply: supply, vat: vat, claim: claim, buy: buy, btax: btax, btotal: btotal, profit: claim - btotal };
 }
@@ -1646,12 +1647,12 @@ function moneyRows(m, withBuy) {
 }
 function saleCalc() {
   if (F.type !== '자재판매') return;
-  var m = saleMoney(readItems(), $('fBuyAmt').value);
+  var m = saleMoney(readItems(), readBuys());
   $('saleCalc').innerHTML = moneyRows(m, true).map(function (x) { return '<span>' + x[0] + '</span><span>' + won(x[1]) + '</span>'; }).join('') +
     '<span class="pf">이익금</span><span class="pf' + (m.profit < 0 ? ' neg' : '') + '">' + won(m.profit) + '</span>';
 }
 document.addEventListener('input', function (ev) {
-  if (ev.target.closest && (ev.target.closest('#items') || ev.target.id === 'fBuyAmt')) setTimeout(saleCalc, 0);
+  if (ev.target.closest && (ev.target.closest('#items') || ev.target.closest('#buys'))) setTimeout(saleCalc, 0);
 });
 // 단가 칸: 숫자를 입력하면 3자리마다 쉼표를 넣습니다 (저장할 때는 쉼표를 뺍니다)
 function comma(v) {
@@ -1676,7 +1677,7 @@ function addBuy(b) {
   b = b || {};
   var div = document.createElement('div'); div.className = 'item buy';
   div.innerHTML = '<input class="b-client" placeholder="거래처">' +
-    '<input class="b-name" placeholder="매입 내역">' +
+    '<input class="b-name" placeholder="' + (F.type === '자재판매' ? '매입 품목' : '매입 내역') + '">' +
     '<input class="b-unit" data-sug="units" autocomplete="off" placeholder="단위">' +
     '<input class="b-qty" inputmode="decimal" placeholder="수량">' +
     '<input class="b-price" inputmode="numeric" placeholder="단가">' +
@@ -1685,6 +1686,7 @@ function addBuy(b) {
   div.querySelector('button').onclick = function () {
     if (document.querySelectorAll('#buys .item').length > 1) div.remove();
     else div.querySelectorAll('input').forEach(function (x) { x.value = ''; });
+    saleCalc();
   };
   $('buys').appendChild(div);
 }
@@ -1948,7 +1950,6 @@ function openForm(e) {
   $('fAuthor').value = e ? (e.author || '') : (S.user ? S.user.name : store('hia_author'));
   $('items').innerHTML = ''; (e && e.items.length ? e.items : [{}]).forEach(function (i) { F.type = e ? e.type : F.type; addItem(i); });
   $('buys').innerHTML = ''; (e && (e.buys || []).length ? e.buys : [{}]).forEach(addBuy);
-  $('fBuyClient').value = e && e.kind === 'sale' ? (e.buyClient || '') : ''; $('fBuyAmt').value = e && e.kind === 'sale' ? comma(e.buyAmt) : '';
   setType(e ? e.type : (S.user && S.user.role === 'contributor') ? '화성본드' : (S.tab !== '전체' ? S.tab : '시공일정'));
   loadWorkers(e ? e.workers : '', e ? e.date : '');
   drawPicks(); saleCalc(); $('bg').classList.add('on');
@@ -1969,8 +1970,7 @@ $('btnSave').onclick = function () {
   var d = {
     id: F.id, type: F.type, date: $('fDate').value, endDate: bond ? '' : end,
     client: $('fClient').value, manager: $('fManager').value, company: $('fCompany').value,
-    site: $('fSite').value, address: $('fAddr').value, address2: bond ? '' : $('fAddr2').value, work: bond ? '' : $('fWork').value, items: readItems(), buys: bond ? [] : readBuys(),
-    buyClient: $('fBuyClient').value.trim(), buyAmt: $('fBuyAmt').value.replace(/,/g, '').trim(),
+    site: $('fSite').value, address: $('fAddr').value, address2: bond ? '' : $('fAddr2').value, work: bond ? '' : $('fWork').value, items: readItems(), buys: F.type === '화성본드' ? [] : readBuys(),
     chief: $('fChief').value, workers: bond ? '' : workersText(), note: $('fNote').value,
     author: $('fAuthor').value.trim(), keep: F.keep.map(function (p) { return p.f; }), photos: sale ? [] : F.news
   };
